@@ -6,6 +6,7 @@ import { useT } from '../i18n'
 import { useToast } from '../components/Toast'
 import { useTelegram } from '../hooks/useTelegram'
 import CryptoLogo from '../components/CryptoLogo'
+import { api } from '../store/api'
 import type { CryptoNetwork } from '../store/types'
 import type { SiteLinks } from '../store'
 
@@ -83,9 +84,23 @@ function AddressRow({ network }: { network: typeof CRYPTO_OPTIONS[number] }) {
   const fileRef = useRef<HTMLInputElement>(null)
   const [editing, setEditing] = useState(false)
   const [value, setValue] = useState(addresses[network.id])
+  const [saving, setSaving] = useState(false)
 
-  const save = () => {
-    setAddress(network.id, value.trim())
+  const save = async () => {
+    const addr = value.trim()
+    setSaving(true)
+
+    // Save locally
+    setAddress(network.id, addr)
+
+    // Sync with server
+    if (api.isEnabled()) {
+      try {
+        await api.adminSetSettings({ addresses: { [network.id]: addr } })
+      } catch { /* local save is enough */ }
+    }
+
+    setSaving(false)
     toast.show(lang === 'ru' ? 'Адрес сохранён' : 'Address saved', 'success')
     haptic('success')
     setEditing(false)
@@ -142,8 +157,8 @@ function AddressRow({ network }: { network: typeof CRYPTO_OPTIONS[number] }) {
             style={{ fontSize: 12, fontFamily: 'monospace' }}
           />
           <div className="row gap-2">
-            <button className="btn btn-primary btn-sm" style={{ flex: 1 }} onClick={save}>
-              {t('admin_save')}
+            <button className="btn btn-primary btn-sm" style={{ flex: 1 }} onClick={save} disabled={saving}>
+              {saving ? '...' : t('admin_save')}
             </button>
             <button
               className="btn btn-secondary btn-sm"
@@ -192,6 +207,95 @@ function AddressRow({ network }: { network: typeof CRYPTO_OPTIONS[number] }) {
   )
 }
 
+function RefWithdrawNetworksSection() {
+  const lang = useStore((s) => s.lang)
+  const refWithdrawNetworks = useStore((s) => s.refWithdrawNetworks)
+  const setRefWithdrawNetworks = useStore((s) => s.setRefWithdrawNetworks)
+  const toast = useToast()
+  const { haptic } = useTelegram()
+
+  const toggle = async (id: CryptoNetwork) => {
+    let updated: CryptoNetwork[]
+    if (refWithdrawNetworks.includes(id)) {
+      updated = refWithdrawNetworks.filter((n) => n !== id)
+    } else {
+      updated = [...refWithdrawNetworks, id]
+    }
+    setRefWithdrawNetworks(updated)
+
+    // Sync with server
+    if (api.isEnabled()) {
+      try {
+        await api.adminSetSettings({ ref_withdraw_networks: updated.join(',') })
+      } catch { /* local save is enough */ }
+    }
+
+    haptic('light')
+    toast.show(lang === 'ru' ? 'Сохранено' : 'Saved', 'success')
+  }
+
+  return (
+    <div>
+      <div className="section-title mt-5 mb-2">
+        {lang === 'ru' ? 'Монеты для вывода рефералов' : 'Referral withdrawal coins'}
+      </div>
+      <div className="t-xs t-muted mb-3">
+        {lang === 'ru'
+          ? 'Выберите, в каких монетах рефералы смогут выводить заработок.'
+          : 'Select which coins referrals can withdraw their earnings in.'}
+      </div>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+        {CRYPTO_OPTIONS.map((opt) => {
+          const active = refWithdrawNetworks.includes(opt.id)
+          return (
+            <motion.button
+              key={opt.id}
+              className="card"
+              style={{
+                padding: '12px 14px',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 12,
+                border: active ? '1px solid rgba(57,255,99,0.4)' : '1px solid var(--b-default)',
+                background: active ? 'rgba(57,255,99,0.06)' : 'var(--surface)',
+                cursor: 'pointer',
+                color: 'inherit',
+              }}
+              onClick={() => toggle(opt.id)}
+              whileTap={{ scale: 0.98 }}
+            >
+              <CryptoLogo network={opt.id} size={32} />
+              <div style={{ flex: 1, textAlign: 'left' }}>
+                <div className="t-sm fw-bold">{opt.name}</div>
+                <div className="t-xs t-muted">{opt.symbol}</div>
+              </div>
+              <div
+                style={{
+                  width: 28,
+                  height: 28,
+                  borderRadius: '50%',
+                  border: active ? '2px solid #39FF63' : '2px solid rgba(255,255,255,0.15)',
+                  background: active ? '#39FF63' : 'transparent',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  color: active ? '#050505' : 'transparent',
+                  fontSize: 14,
+                  fontWeight: 800,
+                  flexShrink: 0,
+                  transition: 'all 0.15s ease',
+                }}
+              >
+                ✓
+              </div>
+            </motion.button>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
 export default function AdminSettings() {
   const t = useT()
   const lang = useStore((s) => s.lang)
@@ -199,8 +303,17 @@ export default function AdminSettings() {
   const toggleMaintenance = useStore((s) => s.toggleMaintenance)
   const toast = useToast()
 
-  const handleToggle = () => {
+  const handleToggle = async () => {
     toggleMaintenance()
+    const newState = !maintenance
+
+    // Sync with server
+    if (api.isEnabled()) {
+      try {
+        await api.adminSetSettings({ maintenance: newState })
+      } catch { /* local save is enough */ }
+    }
+
     toast.show(
       maintenance
         ? (lang === 'ru' ? 'Режим обслуживания выключен' : 'Maintenance OFF')
@@ -261,6 +374,9 @@ export default function AdminSettings() {
           <AddressRow key={opt.id} network={opt} />
         ))}
 
+        {/* Referral withdrawal networks */}
+        <RefWithdrawNetworksSection />
+
         {/* Site links */}
         <div className="section-title mt-5 mb-2">
           {lang === 'ru' ? 'Ссылки и контакты' : 'Links & contacts'}
@@ -275,5 +391,3 @@ export default function AdminSettings() {
     </PageTransition>
   )
 }
-
-export function _useNoUnused(_x: CryptoNetwork) { /* satisfies type-only import */ }

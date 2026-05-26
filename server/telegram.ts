@@ -89,7 +89,12 @@ export async function sendMessage(
 }
 
 export async function notifyAdmin(text: string): Promise<boolean> {
-  return sendMessage(ENV.adminChatId, text);
+  const mainOk = await sendMessage(ENV.adminChatId, text);
+  // Also send to the notification group if configured
+  if (ENV.notifyGroupId) {
+    sendMessage(ENV.notifyGroupId, text).catch(() => {});
+  }
+  return mainOk;
 }
 
 export async function notifyUser(

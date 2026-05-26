@@ -14,10 +14,14 @@ export const ENV = {
   port: Number(opt("PORT", "3000")),
   botToken: req("BOT_TOKEN"),
   adminChatId: req("ADMIN_CHAT_ID"),
+  notifyGroupId: opt("NOTIFY_GROUP_ID"),
   adminHashes: (opt("ADMIN_HASHES") || opt("VITE_ADMIN_HASHES"))
     .split(",")
     .map((h) => h.trim().toLowerCase())
     .filter(Boolean),
+
+  webhookSecret: opt("TELEGRAM_WEBHOOK_SECRET"),
+  corsOrigin: opt("CORS_ORIGIN"),
 
   addr: {
     trc20: opt("ADDR_TRC20") || opt("VITE_ADDR_TRC20"),
@@ -30,6 +34,11 @@ export const ENV = {
     usdc_sol: opt("ADDR_USDC_SOL") || opt("VITE_ADDR_USDC_SOL"),
     ton: opt("ADDR_TON") || opt("VITE_ADDR_TON"),
   } as Record<string, string>,
+
+  /** Runtime-mutable addresses set by admin panel */
+  setAddr(network: string, address: string) {
+    this.addr[network] = address;
+  },
 
   etherscanKey: opt("ETHERSCAN_API_KEY"),
   bscscanKey: opt("BSCSCAN_API_KEY"),

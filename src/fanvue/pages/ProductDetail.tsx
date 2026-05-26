@@ -48,7 +48,7 @@ export default function ProductDetail() {
   const [showPayment, setShowPayment] = useState(false)
   const [payStep, setPayStep] = useState<PayStep>('select')
   const [selectedNet, setSelectedNet] = useState<CryptoNetwork | null>(null)
-  const [pendingOrder, setPendingOrder] = useState<{ id: string; uniqueAmount: number } | null>(null)
+  const [pendingOrder, setPendingOrder] = useState<{ id: string; uniqueAmount: number; createdAt: string } | null>(null)
   const purchaseLock = useRef(false)
 
   useEffect(() => {
@@ -183,7 +183,7 @@ export default function ProductDetail() {
       provider: selectedNet,
       created: new Date().toISOString(),
     })
-    setPendingOrder({ id: orderId, uniqueAmount })
+    setPendingOrder({ id: orderId, uniqueAmount, createdAt: new Date().toISOString() })
     tgNotify(
       `🛍 Новый заказ (крипто)\n👤 ${user?.username ? '@' + user.username : user?.full_name ?? '—'} (ID: ${user?.uid})\n📦 ${title} × ${qty}\n💵 $${uniqueAmount.toFixed(2)} · ${selectedNet.toUpperCase()}\n🆔 ${orderId}`,
     )
@@ -471,18 +471,7 @@ export default function ProductDetail() {
               initial={{ y: '100%' }}
               animate={{ y: 0 }}
               exit={{ y: '100%' }}
-              transition={{ type: 'spring', stiffness: 360, damping: 34 }}
-              drag="y"
-              dragConstraints={{ top: 0 }}
-              dragElastic={{ top: 0, bottom: 0.28 }}
-              onDragEnd={(_, info) => {
-                const sheetH =
-                  (info.point.y && info.point.y - info.offset.y) ||
-                  window.innerHeight * 0.88
-                if (info.offset.y > sheetH * 0.15 || info.velocity.y > 500) {
-                  setShowPayment(false)
-                }
-              }}
+              transition={{ type: 'tween', duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
             >
               <div className="fv-sheet-handle" />
 
@@ -611,6 +600,7 @@ export default function ProductDetail() {
                     orderId={pendingOrder.id}
                     amountUsd={total}
                     uniqueAmount={pendingOrder.uniqueAmount}
+                    createdAt={pendingOrder.createdAt}
                     network={cryptoOption.id}
                     cryptoName={cryptoOption.name}
                     cryptoSymbol={cryptoOption.symbol}

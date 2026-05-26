@@ -60,7 +60,7 @@ export default function Deposits() {
   const [openOrder, setOpenOrder] = useState<Order | null>(null)
 
   const deposits = useMemo(
-    () => allOrders.filter((o) => o.kind === 'deposit'),
+    () => allOrders.filter((o) => o.kind === 'deposit' || (o.kind === 'buy' && o.provider)),
     [allOrders],
   )
 

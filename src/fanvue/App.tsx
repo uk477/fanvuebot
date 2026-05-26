@@ -110,8 +110,7 @@ function AppInner() {
       <BackgroundOrbs />
       <div
         id="main-content"
-        className={`scroll-area${location.pathname === '/' ? ' vault-scroll' : ''}`}
-        style={{ height: location.pathname === '/' ? '100vh' : (showNav ? undefined : '100vh') }}
+        className={`scroll-area${location.pathname === '/' ? ' vault-scroll' : ''}${!showNav && location.pathname !== '/' ? ' no-nav' : ''}`}
         role="main"
       >
         <Routes location={location}>

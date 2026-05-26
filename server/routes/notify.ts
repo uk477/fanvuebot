@@ -1,9 +1,16 @@
 import { Router, type Request, type Response } from "express";
-import { verifyInitData, notifyAdmin, notifyUser } from "../telegram.js";
+import rateLimit from "express-rate-limit";
+import { verifyInitData, isAdmin, notifyAdmin, notifyUser } from "../telegram.js";
 
 const router = Router();
 
-router.post("/api/notify", (req: Request, res: Response) => {
+const notifyLimiter = rateLimit({
+  windowMs: 60_000,
+  max: 10,
+  message: { error: "Too many notifications" },
+});
+
+router.post("/api/notify", notifyLimiter, (req: Request, res: Response) => {
   const initData =
     (req.headers["x-telegram-init-data"] as string) || req.body?.initData || "";
 
@@ -14,12 +21,18 @@ router.post("/api/notify", (req: Request, res: Response) => {
   }
 
   const { text, chatId } = req.body as { text?: string; chatId?: number };
-  if (!text) {
-    res.status(400).json({ error: "Missing text" });
+
+  if (!text || typeof text !== "string" || text.length > 4096) {
+    res.status(400).json({ error: "Missing or invalid text" });
     return;
   }
 
-  if (chatId) {
+  // Only admins can send to arbitrary chat IDs
+  if (chatId && chatId !== Number(user.id)) {
+    if (!isAdmin(user.id)) {
+      res.status(403).json({ error: "Only admins can send to other users" });
+      return;
+    }
     notifyUser(chatId, text);
   } else {
     notifyAdmin(text);

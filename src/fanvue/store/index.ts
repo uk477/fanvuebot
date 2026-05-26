@@ -134,6 +134,7 @@ interface AppStore {
   notifications: PaymentNotification[]
   refReward: RefReward
   refWithdrawals: RefWithdrawal[]
+  refWithdrawNetworks: CryptoNetwork[]
   refDailyLog: Record<string, number>
   supportForwardedOrders: string[]
   pinnedProductIds: number[]
@@ -175,6 +176,7 @@ interface AppStore {
   cancelPendingDeposits: (exceptNetwork?: string) => void
 
   // Admin actions
+  setRefWithdrawNetworks: (networks: CryptoNetwork[]) => void
   setCryptoAddress: (network: CryptoNetwork, address: string) => void
   setSiteLink: (key: keyof SiteLinks, value: string) => void
   setQrOverride: (network: CryptoNetwork, dataUri: string | null) => void
@@ -241,6 +243,7 @@ export const useStore = create<AppStore>()(
       notifications: [],
       refReward: { month: '', count: 0, claimed: false },
       refWithdrawals: [],
+      refWithdrawNetworks: ['trc20','erc20','bep20','sol','eth','usdc_sol','ton'] as CryptoNetwork[],
       refDailyLog: {},
       supportForwardedOrders: [],
       pinnedProductIds: [],
@@ -301,16 +304,11 @@ export const useStore = create<AppStore>()(
               isLoading: false,
             })
 
-            const plainMatch = CONFIG.adminIds.includes(localUser.uid)
-            if (plainMatch) {
-              set({ _adminVerified: true, _adminCheckDone: true })
-            } else {
-              verifyAdminHash(localUser.uid, CONFIG.adminHashes).then((ok) => {
-                set({ _adminVerified: ok, _adminCheckDone: true })
-              }).catch(() => {
-                set({ _adminCheckDone: true })
-              })
-            }
+            verifyAdminHash(localUser.uid, CONFIG.adminHashes).then((ok) => {
+              set({ _adminVerified: ok, _adminCheckDone: true })
+            }).catch(() => {
+              set({ _adminCheckDone: true })
+            })
 
             // sync with server when API is enabled
             if (api.isEnabled()) {
@@ -332,8 +330,24 @@ export const useStore = create<AppStore>()(
                     } : s.user,
                   }))
                   api.getMyOrders().then((res) => {
-                    if (res && typeof res === 'object' && 'orders' in res) {
-                      set({ orders: (res as { orders: Order[] }).orders })
+                    if (Array.isArray(res)) {
+                      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                      const serverOrders = (res as any[]).map((o: any) => ({
+                        id: o.id,
+                        kind: o.kind,
+                        amount: Number(o.amount_usd ?? o.amount ?? 0),
+                        status: o.status,
+                        created: o.created_at ?? o.created,
+                        paid_at: o.paid_at,
+                        txid: o.tx_hash ?? o.txid,
+                        provider: o.network ?? o.provider,
+                      })) as Order[]
+                      set((s) => ({
+                        orders: [
+                          ...serverOrders,
+                          ...s.orders.filter((lo) => !serverOrders.some((so) => so.id === lo.id)),
+                        ],
+                      }))
                     }
                   })
                   api.getMessages().then((res) => {
@@ -558,14 +572,35 @@ export const useStore = create<AppStore>()(
           return
         }
         audit('deposit_credited', state.user?.uid, { orderId, amount })
+
+        // When server API is active, balance is managed server-side.
+        // Only update local order status; balance syncs on next auth call.
+        const serverActive = api.isEnabled()
         set((s) => ({
-          user: s.user ? { ...s.user, balance: Math.max(0, s.user.balance + amount) } : null,
+          user: s.user && !serverActive
+            ? { ...s.user, balance: Math.max(0, s.user.balance + amount) }
+            : s.user,
           orders: s.orders.map((o) =>
             o.id === orderId
               ? { ...o, status: 'completed' as const, paid_at: new Date().toISOString(), ...(txid ? { txid } : {}) }
               : o
           ),
         }))
+
+        // Refresh balance from server
+        if (serverActive) {
+          api.auth({}).then((res) => {
+            if (res && typeof res === 'object') {
+              const u = res as Record<string, unknown>
+              set((s) => ({
+                user: s.user ? {
+                  ...s.user,
+                  balance: Number(u.balance ?? s.user.balance),
+                } : s.user,
+              }))
+            }
+          })
+        }
       },
 
       creditRefBalance: (amount) => {
@@ -655,6 +690,8 @@ export const useStore = create<AppStore>()(
         })),
 
       // ─── ADMIN ─────────────────────────────────────────
+      setRefWithdrawNetworks: (networks) => set({ refWithdrawNetworks: networks }),
+
       setCryptoAddress: (network, address) =>
         set((s) => ({ cryptoAddresses: { ...s.cryptoAddresses, [network]: address } })),
 
@@ -883,8 +920,8 @@ export const useStore = create<AppStore>()(
       }),
     }),
     {
-      name: 'fanvue-app-v8',
-      version: 1,
+      name: 'fanvue-app-v9',
+      version: 2,
       migrate: (state: unknown) => {
         const s = state as Partial<AppStore>
         s.user = undefined as any
@@ -957,6 +994,7 @@ export const useStore = create<AppStore>()(
         siteLinks: s.siteLinks,
         refReward: s.refReward,
         refWithdrawals: s.refWithdrawals,
+        refWithdrawNetworks: s.refWithdrawNetworks,
         refDailyLog: s.refDailyLog,
         supportMessages: s.supportMessages,
         supportTickets: s.supportTickets,

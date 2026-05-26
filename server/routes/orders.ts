@@ -1,6 +1,7 @@
 import { Router, type Request, type Response } from "express";
 import crypto from "node:crypto";
-import { verifyInitData } from "../telegram.js";
+import rateLimit from "express-rate-limit";
+import { verifyInitData, isAdmin } from "../telegram.js";
 import { orders } from "../db.js";
 import { ENV } from "../env.js";
 import { fetchLiveRates, usdToCrypto } from "../blockchain/rates.js";
@@ -9,9 +10,18 @@ const router = Router();
 
 // ── Unique amount generation (same 3-decimal logic as client) ───────
 
-const usedAmounts = new Set<number>();
+const USED_AMOUNTS_MAX = 5000;
+const usedAmounts = new Map<number, number>(); // amount -> timestamp
+
+function cleanupUsedAmounts() {
+  if (usedAmounts.size <= USED_AMOUNTS_MAX) return;
+  const sorted = [...usedAmounts.entries()].sort((a, b) => a[1] - b[1]);
+  const toRemove = sorted.slice(0, sorted.length - USED_AMOUNTS_MAX);
+  for (const [key] of toRemove) usedAmounts.delete(key);
+}
 
 function generateUniqueAmount(base: number): number {
+  cleanupUsedAmounts();
   const MAX = 50;
   for (let i = 0; i < MAX; i++) {
     const buf = crypto.randomBytes(2);
@@ -19,17 +29,15 @@ function generateUniqueAmount(base: number): number {
     const offset = raw / 10000;
     const amount = Math.round((base + offset) * 1000) / 1000;
     if (!usedAmounts.has(amount)) {
-      usedAmounts.add(amount);
-      if (usedAmounts.size > 2000) {
-        const first = usedAmounts.values().next().value;
-        if (first !== undefined) usedAmounts.delete(first);
-      }
+      usedAmounts.set(amount, Date.now());
       return amount;
     }
   }
   const fb = crypto.randomBytes(2);
   const raw = ((fb[0] << 8) | fb[1]) % 990 + 10;
-  return Math.round((base + raw / 10000) * 1000) / 1000;
+  const amount = Math.round((base + raw / 10000) * 1000) / 1000;
+  usedAmounts.set(amount, Date.now());
+  return amount;
 }
 
 function generateOrderId(kind: "buy" | "deposit" = "buy"): string {
@@ -42,9 +50,19 @@ function generateOrderId(kind: "buy" | "deposit" = "buy"): string {
   return `${prefix}-${ts}-${rand}`;
 }
 
+const VALID_NETWORKS = new Set([
+  "trc20", "erc20", "bep20", "eth", "sol", "btc", "usdc_eth", "usdc_sol", "ton",
+]);
+
+const createOrderLimiter = rateLimit({
+  windowMs: 60_000,
+  max: 5,
+  message: { error: "Too many orders, slow down" },
+});
+
 // ── POST /api/order — create a new order ────────────────────────────
 
-router.post("/api/order", async (req: Request, res: Response) => {
+router.post("/api/order", createOrderLimiter, async (req: Request, res: Response) => {
   const initData = (req.headers["x-telegram-init-data"] as string) || "";
   const user = verifyInitData(initData);
   if (!user) {
@@ -53,23 +71,39 @@ router.post("/api/order", async (req: Request, res: Response) => {
   }
 
   const { kind = "deposit", amount_usd, network } = req.body as {
-    kind?: "buy" | "deposit";
-    amount_usd: number;
-    network: string;
+    kind?: string;
+    amount_usd: unknown;
+    network: unknown;
   };
 
-  if (!amount_usd || amount_usd < 1 || amount_usd > 50000) {
+  // Validate kind
+  if (kind !== "buy" && kind !== "deposit") {
+    res.status(400).json({ error: "Invalid kind" });
+    return;
+  }
+
+  // Validate amount
+  const amt = Number(amount_usd);
+  if (!Number.isFinite(amt) || amt < 1 || amt > 50000) {
     res.status(400).json({ error: "Invalid amount" });
+    return;
+  }
+
+  // Validate network
+  if (typeof network !== "string" || !VALID_NETWORKS.has(network)) {
+    res.status(400).json({ error: "Invalid network" });
     return;
   }
 
   const wallet = ENV.addr[network];
   if (!wallet) {
-    res.status(400).json({ error: `No wallet configured for network: ${network}` });
+    res
+      .status(400)
+      .json({ error: `No wallet configured for network: ${network}` });
     return;
   }
 
-  const uniqueUsd = generateUniqueAmount(amount_usd);
+  const uniqueUsd = generateUniqueAmount(amt);
 
   let rates;
   try {
@@ -79,7 +113,7 @@ router.post("/api/order", async (req: Request, res: Response) => {
   }
   const amountCrypto = usdToCrypto(uniqueUsd, network, rates);
 
-  const id = generateOrderId(kind as "buy" | "deposit");
+  const id = generateOrderId(kind);
   const expiresAt = new Date(Date.now() + 30 * 60 * 1000).toISOString();
 
   orders.create({
@@ -106,12 +140,26 @@ router.post("/api/order", async (req: Request, res: Response) => {
   });
 });
 
-// ── GET /api/order/:id — check order status ─────────────────────────
+// ── GET /api/order/:id — check order status (auth required) ─────────
 
 router.get("/api/order/:id", (req: Request, res: Response) => {
+  const initData = (req.headers["x-telegram-init-data"] as string) || "";
+  const user = verifyInitData(initData);
+  if (!user) {
+    res.status(401).json({ error: "Unauthorized" });
+    return;
+  }
+
+  orders.expireOld();
   const order = orders.get(req.params.id as string);
   if (!order) {
     res.status(404).json({ error: "Order not found" });
+    return;
+  }
+
+  // Users can only see their own orders (admins see any)
+  if (order.uid !== user.id && !isAdmin(user.id)) {
+    res.status(403).json({ error: "Forbidden" });
     return;
   }
 

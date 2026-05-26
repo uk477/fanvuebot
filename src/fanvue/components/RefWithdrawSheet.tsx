@@ -120,6 +120,7 @@ export default function RefWithdrawSheet({ open, onClose }: Props) {
   const lang = useStore((s) => s.lang) as 'ru' | 'en'
   const user = useStore((s) => s.user)
   const refWithdrawals = useStore((s) => s.refWithdrawals)
+  const refWithdrawNetworks = useStore((s) => s.refWithdrawNetworks)
   const addRefWithdrawal = useStore((s) => s.addRefWithdrawal)
   const spendRefBalance = useStore((s) => s.spendRefBalance)
   const { haptic } = useTelegram()
@@ -601,7 +602,7 @@ export default function RefWithdrawSheet({ open, onClose }: Props) {
                       {lang === 'ru' ? 'Выберите сеть' : 'Select network'}
                     </div>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 24 }}>
-                      {CRYPTO_OPTIONS.filter((o) => (['bep20','erc20','sol','eth'] as const).includes(o.id as 'bep20'|'erc20'|'sol'|'eth')).map((opt) => {
+                      {CRYPTO_OPTIONS.filter((o) => refWithdrawNetworks.includes(o.id)).map((opt) => {
                         const active = network === opt.id
                         return (
                           <button

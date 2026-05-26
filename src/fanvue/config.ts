@@ -19,11 +19,6 @@ export const CONFIG = {
     .map((h: string) => h.trim().toLowerCase())
     .filter(Boolean) as string[],
 
-  adminIds: (e.VITE_ADMIN_IDS ?? '')
-    .split(',')
-    .map((s: string) => Number(s.trim()))
-    .filter(Boolean) as number[],
-
   siteUrl:  e.VITE_SITE_URL ?? '',
   apiUrl:   e.VITE_API_URL  ?? '',
 
